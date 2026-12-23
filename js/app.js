@@ -1,11 +1,12 @@
 // Villa 3D — tour virtuale modificabile (three.js + WebXR, pensato per Meta Quest 3).
 import * as THREE from 'three';
-import { WALK, NOPICK } from './builder.js?v=7';
-import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight } from './mats.js?v=7';
-import { buildStructure } from './house.js?v=7';
-import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=7';
+import { WALK, NOPICK } from './builder.js?v=8';
+import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=8';
+import { Volume, AO_OFF } from './gi.js?v=8';
+import { buildStructure } from './house.js?v=8';
+import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=8';
 
-const APPV = '7';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
+const APPV = '8';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
 const LS = 'villa3d.user.v1', DEG = Math.PI / 180, UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
@@ -32,39 +33,196 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;      // come una macchina fotografica: i bianchi al sole non "bruciano"
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;   // con filtro a 4 letture: vedi mats.js
+renderer.shadowMap.autoUpdate = false;                // le ombre si ricalcolano solo quando la scena cambia
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 $('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 500);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 1200);
 camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 camera.position.set(0, 1.65, 0);
 
-const hemi = new THREE.HemisphereLight(0xffffff, 0xeeeeea, 2.8);
-const sun = new THREE.DirectionalLight(0xfff4e2, 1.1);
-sun.position.set(-30, 45, 38);
-scene.add(hemi, sun);
+// ---- qualità grafica: risoluzione nel visore, nitidezza ai bordi, ombre. "auto" parte dal massimo e scende se il visore fatica
+const QL = {
+  max: { n: 'Massima', d: 'Risoluzione più alta, nitida anche ai bordi', scale: 1.5, fov: 0, sh: 4096, an: 8, hz: 72 },
+  alta: { n: 'Alta', d: 'Un po\' meno definita, più fluida', scale: 1.25, fov: 0.5, sh: 2048, an: 8, hz: 72 },
+  media: { n: 'Media', d: 'Per la massima fluidità, senza ombre del sole', scale: 1.0, fov: 1, sh: 0, an: 4 }
+};
+const QK = 'villa3d.q';
+let QS = { mode: 'auto', auto: 'max' };
+try { const q = JSON.parse(localStorage.getItem(QK)); if (q && (q.mode === 'auto' || QL[q.mode]) && QL[q.auto]) QS = q; } catch (e) { }
+if (QL[Q.get('q')]) QS = { mode: Q.get('q'), auto: 'max' };
+const qKey = () => QS.mode === 'auto' ? QS.auto : QS.mode, qual = () => QL[qKey()];
+function saveQ() { try { localStorage.setItem(QK, JSON.stringify(QS)); } catch (e) { } }
+
+// ---- sole e cielo
+const SUN_DIR = new THREE.Vector3(-30, 45, 38).normalize();
+const sun = new THREE.DirectionalLight(0xfff6e8, 3.2);
+sun.shadow.bias = 0; sun.shadow.normalBias = 0.015;   // in ombra si disegnano solo le facce posteriori: non serve altro margine
+scene.add(sun, sun.target);
+function aimSun() {                                    // l'ombra copre tutto il lotto
+  const L = (S && S.lot) || { w: 36, d: 24, x0: 0, z0: 0 }, cx = (L.x0 || 0) + L.w / 2, cz = (L.z0 || 0) + L.d / 2, R = Math.hypot(L.w, L.d) / 2 + 3;
+  sun.target.position.set(cx, 3, cz); sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 70);
+  const c = sun.shadow.camera; c.left = -R; c.right = R; c.top = R; c.bottom = -R; c.near = 5; c.far = 140; c.updateProjectionMatrix();
+  sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+}
+// cupola del cielo: sfumatura dallo zenit all'orizzonte; sotto l'orizzonte prende il colore del terreno lontano
+const SKYC = {
+  day: { z: '#2f6fc4', m: '#7fb4e8', h: '#dce8f2', g: '#d4e3eb' },
+  night: { z: '#03060d', m: '#081223', h: '#15233b', g: '#0c0e13' },
+  envDay: { z: '#a9c8ee', m: '#d5e4f3', h: '#f4f6f6', g: '#8a857b' },
+  envNight: { z: '#05080f', m: '#0a1322', h: '#16243a', g: '#07080b' }
+};
+const domeGeo = () => new THREE.SphereGeometry(1, 48, 24);
+function paintDome(geo, c) {
+  const P = geo.attributes.position, n = P.count, col = new Float32Array(n * 3);
+  const z = new THREE.Color(c.z), m = new THREE.Color(c.m), h = new THREE.Color(c.h), gr = new THREE.Color(c.g), t = new THREE.Color();
+  const ss = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+  for (let i = 0; i < n; i++) {
+    const y = P.getY(i);
+    if (y >= 0) { t.copy(h).lerp(m, ss(0, 0.22, y)).lerp(z, ss(0.15, 0.95, y)); } else t.copy(h).lerp(gr, ss(0, -0.035, y));
+    col[i * 3] = t.r; col[i * 3 + 1] = t.g; col[i * 3 + 2] = t.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+const sky = new THREE.Mesh(domeGeo(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false }));
+sky.scale.setScalar(900); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+const glowCv = document.createElement('canvas'); glowCv.width = glowCv.height = 256;
+{ const c = glowCv.getContext('2d'), gr = c.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.07, 'rgba(255,252,240,1)'); gr.addColorStop(0.12, 'rgba(255,244,214,.45)'); gr.addColorStop(0.4, 'rgba(255,240,200,.1)'); gr.addColorStop(1, 'rgba(255,240,200,0)'); c.fillStyle = gr; c.fillRect(0, 0, 256, 256); }
+const sunDisc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCv), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+sunDisc.position.copy(SUN_DIR).multiplyScalar(850); sunDisc.scale.setScalar(420); sunDisc.lookAt(0, 0, 0); sunDisc.renderOrder = -9; scene.add(sunDisc);
+// riflessi: una piccola scena con il solo cielo, da cui three.js ricava la mappa d'ambiente
+const pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+const envDome = new THREE.Mesh(domeGeo(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }));
+envDome.scale.setScalar(50); envScene.add(envDome);
+let envRT = null, vol = null, volTex = null, dirTex = null, volSig = '', surfSig = '', objSig = '', expo = 0;
 
 const gStruct = new THREE.Group(), gObj = new THREE.Group(), gLive = new THREE.Group();
 scene.add(gStruct, gObj, gLive);
-const terrain = new THREE.Mesh(new THREE.CircleGeometry(260, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xd8d1c3 }));
+// terreno fino all'orizzonte: terra battuta attorno al lotto, poi campi a riquadri che sfumano nella foschia
+const terrCv = document.createElement('canvas'); terrCv.width = terrCv.height = 1024;
+{
+  const c = terrCv.getContext('2d'), N = 1024, R = (() => { let s = 12345; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; })();
+  c.fillStyle = '#a3a67f'; c.fillRect(0, 0, N, N);
+  const pal = ['#8f9a66', '#a8a878', '#b9ad80', '#7f8f5e', '#9c8f6c', '#b3b58a', '#8a9a70'];
+  for (let k = 0; k < 520; k++) {
+    const a = R() * 6.283, d = 40 + Math.pow(R(), 0.7) * 470, w = 14 + R() * 42, h = 10 + R() * 30;
+    c.save(); c.translate(N / 2 + Math.cos(a) * d, N / 2 + Math.sin(a) * d); c.rotate(R() * 0.5 - 0.25 + (R() > 0.5 ? 1.5708 : 0));
+    c.globalAlpha = 0.25 + R() * 0.4; c.fillStyle = pal[(R() * pal.length) | 0]; c.fillRect(-w / 2, -h / 2, w, h); c.restore();
+  }
+  c.globalAlpha = 1;
+  let g = c.createRadialGradient(N / 2, N / 2, 18, N / 2, N / 2, 70); g.addColorStop(0, 'rgba(189,182,166,1)'); g.addColorStop(1, 'rgba(189,182,166,0)');
+  c.fillStyle = g; c.fillRect(0, 0, N, N);
+  g = c.createRadialGradient(N / 2, N / 2, 110, N / 2, N / 2, 512); g.addColorStop(0, 'rgba(199,211,220,0)'); g.addColorStop(0.55, 'rgba(199,211,220,.72)'); g.addColorStop(1, 'rgba(199,211,220,1)');
+  c.fillStyle = g; c.fillRect(0, 0, N, N);
+}
+const terrTex = new THREE.CanvasTexture(terrCv); terrTex.colorSpace = THREE.SRGBColorSpace; terrTex.anisotropy = 8;
+const terrain = new THREE.Mesh(new THREE.CircleGeometry(700, 64).rotateX(-Math.PI / 2), patchMat(new THREE.MeshLambertMaterial({ map: terrTex })));
+terrain.receiveShadow = true;
 terrain.position.y = -0.02; terrain.userData = { flags: WALK | NOPICK };
 scene.add(terrain); terrain.updateMatrixWorld(true);
 
-const hl = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f9bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+const hl = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f9bff, toneMapped: false, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
 hl.visible = false; hl.renderOrder = 8; hl.frustumCulled = false; scene.add(hl);
-const marker = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x35b6ff, transparent: true, opacity: 0.9, depthTest: false }));
+const marker = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x35b6ff, toneMapped: false, transparent: true, opacity: 0.9, depthTest: false }));
 marker.visible = false; marker.renderOrder = 9; scene.add(marker);
 
 function applyLight() {
   setNight(night);
-  scene.background = new THREE.Color(night ? 0x0c1628 : 0x9fcdf0);
-  hemi.color.set(night ? 0x9fb4e6 : 0xffffff); hemi.groundColor.set(night ? 0xffd9a6 : 0xeeeeea);
-  hemi.intensity = night ? 1.25 : 2.8; sun.intensity = night ? 0.25 : 1.1; sun.color.set(night ? 0xa9c0ff : 0xfff4e2);
-  terrain.material.color.set(night ? 0x5c5850 : 0xd8d1c3);
+  paintDome(sky.geometry, night ? SKYC.night : SKYC.day);
+  paintDome(envDome.geometry, night ? SKYC.envNight : SKYC.envDay);
+  if (envRT) envRT.dispose();
+  envRT = pmrem.fromScene(envScene, 0, 1, 200); setEnv(envRT.texture);
+  sun.intensity = night ? 0.22 : 3.2; sun.color.set(night ? 0x9db8ff : 0xfff6e8);
+  sunDisc.material.color.setScalar(night ? 0.5 : 3); sunDisc.scale.setScalar(night ? 130 : 420);
+  terrain.material.color.set(night ? 0xb0b0b0 : 0xffffff);
+  // luce diffusa (vedi mats.js): valori già divisi per pi greco, cioè la luminosità che prende una superficie bianca
+  if (night) {
+    VOL.uSkyC.value.setRGB(0.020, 0.028, 0.050); VOL.uGrdC.value.setRGB(0.008, 0.010, 0.016);
+    VOL.uInA.value.setRGB(0.012, 0.015, 0.024); VOL.uInB.value.setRGB(0.02, 0.026, 0.04);
+    VOL.uLamp.value.setRGB(1.0, 0.80, 0.56);
+    if (vol && !vol.lamp) { vol.solveLamps(lampPoints()); }
+  } else {
+    VOL.uSkyC.value.setRGB(0.47, 0.51, 0.58); VOL.uGrdC.value.setRGB(0.27, 0.25, 0.22);
+    VOL.uInA.value.setRGB(0.25, 0.245, 0.235); VOL.uInB.value.setRGB(0.50, 0.49, 0.47);
+    VOL.uLamp.value.setRGB(0, 0, 0);
+  }
+  if (vol) { if (vol.dirty) { vol.pack(); volTex.needsUpdate = true; } vol.packDir(night); dirTex.needsUpdate = true; }
+  expo = 0; renderer.shadowMap.needsUpdate = true;
+}
+// di notte ogni stanza ha una plafoniera al centro del soffitto; in più i faretti della pensilina
+function lampPoints() {
+  const pts = [];
+  for (const r of S.rooms) {
+    const lv = S.levels[r.lv], y = lv.y + (r.ch || lv.h) - 0.25;
+    const q = r.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
+    pts.push([(q[0] + q[2]) / 2, y, (q[1] + q[3]) / 2, Math.min(q[2] - q[0], q[3] - q[1]) * 0.28]);
+  }
+  for (const b of S.boxes || []) if (b.m === 'luce') pts.push([(b.b[0] + b.b[3]) / 2, b.b[1] - 0.3, (b.b[2] + b.b[5]) / 2, 0.2]);
+  return pts;
+}
+function applyQuality() {
+  const q = qual();
+  setAniso(Math.min(q.an, renderer.capabilities.getMaxAnisotropy()));
+  const on = q.sh > 0;
+  if (sun.castShadow !== on || sun.shadow.mapSize.x !== (q.sh || 512)) {
+    sun.castShadow = on; sun.shadow.mapSize.set(q.sh || 512, q.sh || 512);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
+  VOL.uShOn.value = on ? 1 : 0;
+  if (renderer.xr.isPresenting) renderer.xr.setFoveation(q.fov);
+  renderer.shadowMap.needsUpdate = true;
+}
+function setQuality(mode) { QS.mode = mode; if (mode === 'auto') QS.auto = 'max'; saveQ(); applyQuality(); ui.draw(); toast('Qualità grafica: ' + (mode === 'auto' ? 'automatica' : QL[mode].n) + (renderer.xr.isPresenting ? ' · la risoluzione cambia al prossimo ingresso in VR' : ''), 5000); }
+
+// ---- luce ambiente: griglia 3D ricalcolata solo quando cambia la forma della casa o degli arredi
+function geoSig(meshes) {
+  let n = 0, a = 0;
+  for (const m of meshes) { if (m.material.transparent) continue; const P = m.geometry.attributes.position.array; n += P.length; for (let i = 0; i < P.length; i += 3) a += P[i] * 1.31 + P[i + 1] * 2.17 + P[i + 2] * 3.73; }
+  return n + ':' + a.toFixed(1);
+}
+// "coperchi" invisibili sopra i soffitti: non si vedono, fanno solo ombra
+const lids = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide }));
+lids.castShadow = true; lids.frustumCulled = false; lids.renderOrder = -20; scene.add(lids);
+function shadowLids(list) {
+  const p = new Float32Array(list.length * 18);
+  list.forEach((q, i) => p.set([q[0], q[4], q[1], q[2], q[4], q[1], q[2], q[4], q[3], q[0], q[4], q[1], q[2], q[4], q[3], q[0], q[4], q[3]], i * 18));
+  lids.geometry.dispose(); lids.geometry = new THREE.BufferGeometry(); lids.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3));
+}
+function prepMeshes(meshes) { for (const m of meshes) { m.receiveShadow = true; m.castShadow = !m.material.transparent && !m.material.isMeshBasicMaterial; } }
+function updateVolume(blk) {
+  if (blk) {
+    const sig = blk.length + ':' + blk.reduce((a, b) => a + b[0] * 1.1 + b[1] * 2.3 + b[2] * 3.7 + b[3] * 5.3 + b[4] * 7.1 + b[5] * 11.9, 0).toFixed(2);
+    if (!vol || sig !== volSig) {
+      volSig = sig; surfSig = objSig = '';
+      vol = new Volume(S, blk); vol.solveSky();
+      if (volTex) volTex.dispose();
+      volTex = new THREE.Data3DTexture(vol.data, vol.nx, vol.ny, vol.nz);
+      volTex.format = THREE.RGBAFormat; volTex.type = THREE.UnsignedByteType; volTex.minFilter = volTex.magFilter = THREE.LinearFilter;
+      volTex.wrapS = volTex.wrapT = volTex.wrapR = THREE.ClampToEdgeWrapping; volTex.unpackAlignment = 1;
+      VOL.uVol.value = volTex; VOL.uVolMin.value.fromArray(vol.o); VOL.uVolInv.value.set(1 / vol.size[0], 1 / vol.size[1], 1 / vol.size[2]);
+      VOL.uVolP.value.z = AO_OFF;
+      if (night) vol.solveLamps(lampPoints());
+      if (dirTex) dirTex.dispose();
+      dirTex = new THREE.Data3DTexture(vol.packDir(night), vol.cx, vol.cy, vol.cz);
+      dirTex.format = THREE.RGBAFormat; dirTex.type = THREE.UnsignedByteType; dirTex.minFilter = dirTex.magFilter = THREE.LinearFilter;
+      dirTex.wrapS = dirTex.wrapT = dirTex.wrapR = THREE.ClampToEdgeWrapping; dirTex.unpackAlignment = 1; dirTex.needsUpdate = true;
+      VOL.uVolD.value = dirTex;
+      aimSun();
+    }
+    const ss = geoSig(structMeshes);
+    if (ss !== surfSig) { surfSig = ss; objSig = ''; vol.setStructure(structMeshes); }
+  }
+  if (!vol) return;
+  const os = geoSig(objMeshes);
+  if (os !== objSig) { objSig = os; vol.setObjects(objMeshes); }
+  if (vol.dirty) { vol.pack(); volTex.needsUpdate = true; }
+  renderer.shadowMap.needsUpdate = true;
 }
 
 // ------------------------------------------------------------------ costruzione
@@ -74,22 +232,28 @@ function refreshLists() {
   walkMeshes = all.filter(m => m.userData.flags & WALK); walkMeshes.push(terrain);
   pickMeshes = all.filter(m => !(m.userData.flags & NOPICK));
 }
-function rebuildStructure() {
+function rebuildStructure(defer) {
   clearGroup(gStruct);
   const r = buildStructure(S, U);
-  structMeshes = r.meshes; col = r.col;
+  structMeshes = r.meshes; col = r.col; lastBlk = r.blk;
+  prepMeshes(r.meshes); shadowLids(r.shc);
   for (const m of r.meshes) gStruct.add(m);
   refreshLists();
+  if (!defer) lightUpdate();
 }
 function rebuildObjects() {
   clearGroup(gObj);
   objList = resolveObjects(S, U);
   const r = buildObjects(objList, move ? move.id : null);
   objMeshes = r.meshes;
+  prepMeshes(r.meshes);
   for (const m of r.meshes) gObj.add(m);
   refreshLists();
+  lightUpdate();
 }
-function rebuildAll() { rebuildStructure(); rebuildObjects(); updateHL(); }
+let lastBlk = null;
+function lightUpdate() { try { updateVolume(lastBlk); } catch (e) { console.error('luce ambiente', e); } lastBlk = null; }
+function rebuildAll() { rebuildStructure(true); rebuildObjects(); updateHL(); }
 
 let newApp = false;
 async function loadScene(first) {
@@ -249,7 +413,8 @@ function startMove(id, fresh) {
   if (o.lock) return toast('Questo elemento è fisso');
   move = { id, o: { ...o, p: [...o.p] }, fresh };
   rebuildObjects();
-  for (const m of buildLive(move.o)) gLive.add(m);
+  const lm = buildLive(move.o); prepMeshes(lm);
+  for (const m of lm) gLive.add(m);
   gLive.position.set(o.p[0], o.p[1], o.p[2]); gLive.rotation.y = (o.r || 0) * DEG;
   updateHL(); ui.draw();
 }
@@ -363,8 +528,10 @@ const SCREENS = {
     const b = [['Aggiungi oggetto', () => ui.nav('cats')], ['Vai a…', () => ui.nav('goto')],
     [night ? 'Passa al giorno' : 'Passa alla notte', toggleNight], ['Cambia piano', switchFloor],
     ['Annulla ultima modifica', doUndo], ['Ripristina progetto', () => ui.nav('reset')]];
-    b.forEach((q, i) => btn(20 + (i % 2) * 345, y + Math.floor(i / 2) * 124, 335, 110, q[0], q[1]));
-    y += 3 * 124 + 26;
+    b.forEach((q, i) => btn(20 + (i % 2) * 345, y + Math.floor(i / 2) * 108, 335, 98, q[0], q[1]));
+    y += 3 * 108;
+    btn(20, y, 680, 84, 'Qualità grafica: ' + (QS.mode === 'auto' ? 'automatica (' + QL[QS.auto].n.toLowerCase() + ')' : QL[QS.mode].n.toLowerCase()), () => ui.nav('qual'), { size: 28 });
+    y += 84 + 24;
     txt('Comandi nel visore', 28, y, 26, C.tx, 'left', 700); y += 40;
     for (const l of ['Levetta sinistra: cammini', 'Levetta destra: ruoti a scatti', 'Grilletto: teletrasporto, oppure selezione con il menu aperto', 'A / X: apre e chiude questo menu', 'B / Y: cambia piano'])
       y = para('• ' + l, 28, y, 664, 23, C.dim, 1.35) + 4;
@@ -459,6 +626,12 @@ const SCREENS = {
     header('Vai a…', 'Spostati direttamente in un punto della villa');
     S.views.forEach((v, i) => btn(20 + (i % 2) * 345, 116 + Math.floor(i / 2) * 118, 335, 106, v.n, () => { goTo(v); placePanel(); }, { size: 26 }));
   },
+  qual() {
+    header('Qualità grafica');
+    let y = para('Più alta è la qualità, più l\'immagine nel visore è nitida. Se il movimento va a scatti scegli un livello più basso. La risoluzione cambia al prossimo ingresso in VR.', 28, 132, 664, 24, C.tx) + 22;
+    const opts = [['auto', 'Automatica (consigliata)', 'Parte dal massimo e scende da sola se serve · ora: ' + QL[QS.auto].n.toLowerCase()], ...Object.keys(QL).map(k => [k, QL[k].n, QL[k].d])];
+    for (const [k, n, d] of opts) { btn(20, y, 680, 104, n, () => setQuality(k), { on: QS.mode === k, sub: d }); y += 116; }
+  },
   reset() {
     header('Ripristina progetto');
     const y = para('Vuoi cancellare tutte le tue modifiche (materiali, oggetti aggiunti, spostati o tolti) e tornare al progetto di partenza?', 28, 150, 664, 28, C.tx);
@@ -487,7 +660,7 @@ ui.cv.addEventListener('pointerleave', () => ui.move(-1, -1));
 ui.cv.addEventListener('click', e => ui.click(...cvXY(e)));
 
 // pannello nel visore: tenuto nella mano sinistra, oppure fisso davanti
-const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4 * ui.H / ui.W), new THREE.MeshBasicMaterial({ map: ui.tex }));
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4 * ui.H / ui.W), new THREE.MeshBasicMaterial({ map: ui.tex, toneMapped: false }));
 panel.visible = false; panel.renderOrder = 10;
 function placePanel() {
   if (!renderer.xr.isPresenting) return;
@@ -504,7 +677,7 @@ function placePanel() {
 // messaggi brevi
 const tcv = document.createElement('canvas'); tcv.width = 1024; tcv.height = 128;
 const ttex = new THREE.CanvasTexture(tcv); ttex.colorSpace = THREE.SRGBColorSpace;
-const tmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.1), new THREE.MeshBasicMaterial({ map: ttex, transparent: true, depthTest: false }));
+const tmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.1), new THREE.MeshBasicMaterial({ map: ttex, toneMapped: false, transparent: true, depthTest: false }));
 tmesh.position.set(0, -0.32, -1.1); tmesh.visible = false; tmesh.renderOrder = 11; camera.add(tmesh);
 let toastT = 0;
 function toast(msg, ms = 3200) {
@@ -521,7 +694,7 @@ function toast(msg, ms = 3200) {
 const ctrl = [0, 1].map(i => {
   const c = renderer.xr.getController(i);
   rig.add(c);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.75 }));
   line.scale.z = 3; line.visible = false; c.add(line); c.userData.line = line;
   c.addEventListener('connected', e => { c.userData.src = e.data; c.userData.prev = { b: [], tx: 0 }; line.visible = e.data.targetRayMode === 'tracked-pointer'; if (menuOpen) placePanel(); });
   c.addEventListener('disconnected', () => { c.userData.src = null; line.visible = false; });
@@ -639,7 +812,13 @@ $('goScreen').onclick = () => { $('start').style.display = 'none'; };
 async function enterVR() {
   try {
     const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+    // risoluzione di disegno nel visore: di serie il browser ne usa una ridotta; qui la si alza secondo la qualità scelta
+    const q = qual(); let k = q.scale;
+    try { if (q === QL.max && window.XRWebGLLayer && XRWebGLLayer.getNativeFramebufferScaleFactor) k = Math.min(2, Math.max(k, XRWebGLLayer.getNativeFramebufferScaleFactor(s))); } catch (e) { }
+    renderer.xr.setFramebufferScaleFactor(k);
     await renderer.xr.setSession(s);
+    renderer.xr.setFoveation(q.fov);
+    try { if (q.hz && s.supportedFrameRates && Array.from(s.supportedFrameRates).includes(q.hz)) s.updateTargetFrameRate(q.hz).catch(() => { }); } catch (e) { }
   } catch (e) { toast('Impossibile avviare la VR: ' + e.message, 5000); }
 }
 $('goVR').onclick = enterVR; $('bVR').onclick = enterVR;
@@ -649,6 +828,7 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
 renderer.xr.addEventListener('sessionstart', () => {
   const h = headPos(_v1);
   anchor = { p: [h.x, feet, h.z], yaw: yaw / DEG }; xrFrames = 0;
+  wd.t0 = performance.now() + 6000; wd.acc = 0; wd.n = 0; wd.slow = 0;
   document.body.classList.add('xr'); $('start').style.display = 'none';
   panel.visible = menuOpen;
 });
@@ -661,21 +841,48 @@ renderer.xr.addEventListener('sessionend', () => {
 });
 
 // ------------------------------------------------------------------ ciclo
+// esposizione automatica, come l'occhio: entrando in casa l'immagine si schiarisce, uscendo al sole si scurisce
+function autoExposure(dt) {
+  let target = 1;
+  if (vol) {
+    const h = headPos(_v3), ss = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+    if (night) target = 4.2 - 2.9 * ss(0.02, 0.22, vol.lampAt(h.x, h.y, h.z));
+    else target = 1.75 - 0.75 * ss(0.6, 0.95, Math.sqrt(vol.skyAt(h.x, h.y, h.z)));
+  }
+  expo = expo ? expo + (target - expo) * Math.min(1, dt * 2.5) : target;
+  renderer.toneMappingExposure = expo;
+}
+// in modalità automatica, se nel visore i fotogrammi calano, la qualità scende di un livello
+const wd = { t0: 0, acc: 0, n: 0, slow: 0 };
+function watchdog(t, raw) {
+  if (QS.mode !== 'auto' || QS.auto === 'media' || t < wd.t0 || raw > 0.25) return;
+  wd.acc += raw; wd.n++;
+  if (wd.acc < 3) return;
+  const fps = wd.n / wd.acc, ses = renderer.xr.getSession(), goal = (ses && ses.frameRate) || 72;
+  wd.acc = 0; wd.n = 0;
+  wd.slow = fps < goal * 0.82 ? wd.slow + 1 : 0;
+  if (wd.slow < 2) return;
+  wd.slow = 0; wd.t0 = t + 6000;
+  QS.auto = QS.auto === 'max' ? 'alta' : 'media'; saveQ(); applyQuality(); ui.draw();
+  toast('Qualità grafica ridotta a «' + QL[QS.auto].n.toLowerCase() + '» per tenere fluido il movimento', 7000);
+}
 let last = 0;
 renderer.setAnimationLoop(t => {
-  const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
+  const raw = (t - last) / 1000 || 0.016, dt = Math.min(0.05, raw); last = t;
   if (!S) return;
   if (renderer.xr.isPresenting) {
     if (anchor && ++xrFrames > 3) { goTo(anchor); anchor = null; placePanel(); toast('A = menu modifiche · B = cambia piano · grilletto = teletrasporto', 7000); }
-    xrInput(dt);
+    xrInput(dt); watchdog(t, raw);
   } else deskInput(dt);
   if (!Q.has('fly')) updateFeet(dt);
+  autoExposure(dt);
+  if (move) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
 });
 
 // ------------------------------------------------------------------ avvio
 (async () => {
-  applyLight();
+  applyLight(); applyQuality();
   await loadScene(true);
   if (!S) return;
   const vi = Q.has('view') ? +Q.get('view') : 0;
@@ -689,5 +896,5 @@ renderer.setAnimationLoop(t => {
   document.body.classList.add('ready');
   setInterval(() => loadScene(false), 15000);
   window.V = { THREE, goTo, toggleMenu, select, ui, get S() { return S; }, get U() { return U; }, get feet() { return feet; }, get sel() { return sel; }, get move() { return move; }, get col() { return col; },
-    scene, camera, rig, renderer, action, ray, pick, addAt, switchFloor, tryMove, updateFeet, headPos, floorAt, endMove, doUndo, resetAll, toggleNight, loadScene, info: () => renderer.info.render };
+    scene, camera, rig, renderer, get vol() { return vol; }, get QS() { return QS; }, VOL, sun, action, ray, pick, addAt, switchFloor, tryMove, updateFeet, headPos, floorAt, endMove, doUndo, resetAll, toggleNight, loadScene, info: () => renderer.info.render };
 })();

@@ -1,11 +1,11 @@
 // Costruisce la struttura della villa dal file di scena: stanze, muri con aperture, infissi,
 // solai, balconi, parapetti, attico e scala. Ogni superficie ha una "entità" per poterla selezionare.
-import { Builder, WALK, NOPICK } from './builder.js?v=7';
-import { getMat } from './mats.js?v=7';
+import { Builder, WALK, NOPICK } from './builder.js?v=8';
+import { getMat } from './mats.js?v=8';
 
 export function buildStructure(S, U) {
   const B = new Builder();
-  const ents = [null], eix = new Map(), col = [];
+  const ents = [null], eix = new Map(), col = [], blk = [], shc = [];   // blk: volumi pieni (muri, solai) per il calcolo della luce
   const um = U.mats || {};
   const E = (key, info) => {
     let i = eix.get(key);
@@ -27,11 +27,11 @@ export function buildStructure(S, U) {
     const fk = 'f:' + r.id, fm = um[fk] || r.floor;
     E(fk, { k: 'surf', name: 'Pavimento · ' + r.name, def: r.floor, grp: 'pav', cur: fm });
     B.flags = WALK;
-    for (const q of r.rects) B.face('y+', q[0], r.y0 - 0.1, q[1], q[2], r.y0, q[3], fm);
+    for (const q of r.rects) { B.face('y+', q[0], r.y0 - 0.1, q[1], q[2], r.y0, q[3], fm); blk.push([q[0], r.y0 - 0.1, q[1], q[2], r.y0, q[3]]); }
     B.flags = 0;
     const ck = 'c:' + r.id, cd = r.ceil || 'soffitto_bianco', cm = um[ck] || cd;
     E(ck, { k: 'surf', name: 'Soffitto · ' + r.name, def: cd, grp: 'muri', cur: cm });
-    for (const q of (r.crects || r.rects)) B.face('y-', q[0], r.y1, q[1], q[2], r.y1 + 0.1, q[3], cm);
+    for (const q of (r.crects || r.rects)) { B.face('y-', q[0], r.y1, q[1], q[2], r.y1 + 0.1, q[3], cm); blk.push([q[0], r.y1, q[1], q[2], r.y1 + 0.1, q[3]]); shc.push([q[0] - 0.06, q[1] - 0.06, q[2] + 0.06, q[3] + 0.06, r.y1 + 0.004]); }
   }
 
   // ---------- muri ----------
@@ -62,6 +62,8 @@ export function buildStructure(S, U) {
     for (const o of ops) { cuts.add(o.a); cuts.add(o.b); }
     const us = [...cuts].filter(u => u >= u0 - 1e-6 && u <= u1 + 1e-6).sort((a, b) => a - b);
     const opAt = u => ops.find(o => u > o.a - 1e-6 && u < o.b + 1e-6);
+    // i tramezzi che finiscono al soffitto entrano di 2 cm nel solaio: niente fessura da cui filtra il sole
+    const wtop = Math.abs(w.top - (L + lv[w.lv].h)) < 0.011 ? w.top + 0.02 : w.top;
     // un pezzo di muro: a,b lungo l'asse; ya,yb in altezza
     const piece = (a, b, ya, yb, endA, endB) => {
       if (b - a < 1e-4 || yb - ya < 1e-4) return;
@@ -78,16 +80,17 @@ export function buildStructure(S, U) {
       if (endA) B.face(isX ? 'x-' : 'z-', bx1, ya, bz1, bx2, yb, bz2, trimM);
       if (endB) B.face(isX ? 'x+' : 'z+', bx1, ya, bz1, bx2, yb, bz2, trimM);
       col.push({ x1: bx1, x2: bx2, z1: bz1, z2: bz2, y1: ya, y2: yb });
+      blk.push([bx1, ya, bz1, bx2, yb, bz2]);
     };
     for (let i = 0; i < us.length - 1; i++) {
       const a = us[i], b = us[i + 1], mid = (a + b) / 2, o = opAt(mid);
       if (!o) {
         const pa = i === 0 || !!opAt((us[i - 1] + a) / 2), pb = i === us.length - 2 || !!opAt((b + us[i + 2]) / 2);
-        piece(a, b, w.y, w.top, pa, pb);
+        piece(a, b, w.y, wtop, pa, pb);
       } else {
         const ys = L + (o.s || 0), ye = L + o.e;
         piece(a, b, w.y, o.s ? ys : ys - 0.004, false, false);
-        piece(a, b, ye, w.top, false, false);
+        piece(a, b, ye, wtop, false, false);
       }
     }
     // ----- aperture: soglie, infissi, vetri, ante -----
@@ -149,6 +152,7 @@ export function buildStructure(S, U) {
     if (b.np) { B.ent = 0; B.flags = NOPICK; }
     else { E(key, { k: 'surf', name: b.name, def: b.m, grp: b.grp || 'muri', cur }); B.flags = b.walk ? WALK : 0; }
     const q = b.b;
+    if (cur !== 'luce' && cur !== 'vetro') blk.push([q[0], q[1], q[2], q[3], q[4], q[5]]);
     if (b.walk) {
       B.face('y+', q[0], q[1], q[2], q[3], q[4], q[5], cur); B.flags = 0;
       const wk = 'b:sbalzi', wc = um[wk] || 'intonaco_bianco';
@@ -235,5 +239,6 @@ export function buildStructure(S, U) {
   }
 
   const meshes = B.build(getMat, 's', ents);
-  return { meshes, ents, col };
+  // shc: i soffitti allargati di 6 cm dentro i muri; servono solo a fare ombra, per non lasciare filtrare il sole lungo i bordi
+  return { meshes, ents, col, blk, shc };
 }

@@ -4,7 +4,7 @@
 // Uso: node tools/gen-scene.mjs
 import fs from 'fs';
 
-const APP = '7';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
+const APP = '8';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
 const REV = process.argv[2] || new Date().toISOString().slice(0, 16).replace('T', ' ');
 // Lotto 710 mq: lati ricavati dalla mappa catastale (rettangolo equivalente 31,4 x 22,6 m, lato lungo sulla strada).
 // La casa resta ferma nelle coordinate mondo (HX, HZ): a spostarsi e' l'origine del lotto (x0, z0),
@@ -199,8 +199,15 @@ cyls.push({ id: 'col2', key: 'colonne', name: 'Colonne', c: [X(4.09), Z(11.95)],
 for (let i = 0; i < 12; i++) BX('far' + i, 'Faretti', 0.9 + i * 1.25, 11.3, 1.02 + i * 1.25, 11.42, 6.435, 6.45, 'luce', { key: 'faretti', np: 1 });
 
 // balcone frontale (sopra ingresso e studio)
-BX('balc_f1', 'Balcone frontale', 6.39, 10.53, 15.5, 12.01, 3.1, Y1, 'gres_est_grigio', { walk: 1, key: 'balc_pav', grp: 'terra' });
-BX('balc_f2', 'Balcone frontale', 10.69, 10.03, 15.5, 10.53, 3.1, Y1, 'gres_est_grigio', { walk: 1, key: 'balc_pav', grp: 'terra' });
+// La soletta è divisa in pezzi: dove passa sopra lo studio (interno fino a x 14,19 e z 11,04) parte da 3,16 come i solai,
+// così dentro la stanza si vede solo il soffitto e non uno scalino di 5 cm.
+const BF = { walk: 1, key: 'balc_pav', grp: 'terra' };
+BX('balc_f1', 'Balcone frontale', 6.39, 10.53, 10.19, 12.01, 3.1, Y1, 'gres_est_grigio', BF);
+BX('balc_f1b', 'Balcone frontale', 10.19, 11.04, 14.19, 12.01, 3.1, Y1, 'gres_est_grigio', BF);
+BX('balc_f1c', 'Balcone frontale', 10.19, 10.53, 14.19, 11.04, 3.16, Y1, 'gres_est_grigio', BF);
+BX('balc_f1d', 'Balcone frontale', 14.19, 10.53, 15.5, 12.01, 3.1, Y1, 'gres_est_grigio', BF);
+BX('balc_f2', 'Balcone frontale', 10.69, 10.03, 14.19, 10.53, 3.16, Y1, 'gres_est_grigio', BF);
+BX('balc_f2b', 'Balcone frontale', 14.19, 10.03, 15.5, 10.53, 3.1, Y1, 'gres_est_grigio', BF);
 BX('balc_fp1', 'Parapetto balcone', 6.39, 11.86, 15.5, 12.03, 3.08, 4.15, WH, { col: 1, key: 'balc_par', grp: 'est' });
 BX('balc_fp2', 'Parapetto balcone', 6.37, 10.54, 6.54, 11.86, 3.08, 4.15, WH, { col: 1, key: 'balc_par', grp: 'est' });
 BX('balc_fp3', 'Parapetto balcone', 14.69, 10.01, 15.5, 10.16, 3.08, 4.15, WH, { col: 1, key: 'balc_par', grp: 'est' });
