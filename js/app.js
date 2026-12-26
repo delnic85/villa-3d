@@ -1,12 +1,12 @@
 // Villa 3D — tour virtuale modificabile (three.js + WebXR, pensato per Meta Quest 3).
 import * as THREE from 'three';
-import { WALK, NOPICK } from './builder.js?v=8';
-import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=8';
-import { Volume, AO_OFF } from './gi.js?v=8';
-import { buildStructure } from './house.js?v=8';
-import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=8';
+import { WALK, NOPICK } from './builder.js?v=9';
+import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=9';
+import { Volume, AO_OFF } from './gi.js?v=9';
+import { buildStructure } from './house.js?v=9';
+import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=9';
 
-const APPV = '8';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
+const APPV = '9';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
 const LS = 'villa3d.user.v1', DEG = Math.PI / 180, UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
@@ -46,6 +46,15 @@ camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 camera.position.set(0, 1.65, 0);
+// Campo visivo a schermo: 72 gradi in verticale. Su uno schermo stretto (telefono tenuto in verticale) in orizzontale
+// resterebbero meno di 40 gradi e si vedrebbe solo una fetta di stanza, che cosi' sembra molto piu' piccola: si allarga
+// il campo verticale fino a tenere circa 68 gradi in orizzontale, con un tetto di 104 per non deformare troppo.
+function fitFov() {
+  const a = innerWidth / innerHeight;
+  camera.fov = Math.min(104, Math.max(72, 2 * Math.atan(Math.tan(34 * DEG) / a) / DEG));
+  camera.aspect = a; camera.updateProjectionMatrix();
+}
+fitFov();
 
 // ---- qualità grafica: risoluzione nel visore, nitidezza ai bordi, ombre. "auto" parte dal massimo e scende se il visore fatica
 const QL = {
@@ -800,7 +809,7 @@ cvs.addEventListener('pointerup', e => {
 });
 cvs.addEventListener('pointercancel', () => { drag = null; });
 cvs.addEventListener('wheel', e => { if (!renderer.xr.isPresenting) { const d = -e.deltaY * 0.004; tryMove(-Math.sin(yaw) * d, -Math.cos(yaw) * d); e.preventDefault(); } }, { passive: false });
-addEventListener('resize', () => { if (renderer.xr.isPresenting) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { if (renderer.xr.isPresenting) return; fitFov(); renderer.setSize(innerWidth, innerHeight); });
 
 $('bMenu').onclick = () => toggleMenu();
 $('bFloor').onclick = () => switchFloor();
@@ -835,8 +844,8 @@ renderer.xr.addEventListener('sessionstart', () => {
 renderer.xr.addEventListener('sessionend', () => {
   const h = headPos(_v1).clone();
   document.body.classList.remove('xr'); panel.visible = false; marker.visible = false;
-  camera.position.set(0, 1.65, 0); camera.quaternion.identity(); pitch = 0; camera.fov = 72;
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+  camera.position.set(0, 1.65, 0); camera.quaternion.identity(); pitch = 0;
+  fitFov(); renderer.setSize(innerWidth, innerHeight);
   rig.position.x = h.x; rig.position.z = h.z;
 });
 

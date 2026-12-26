@@ -1,7 +1,7 @@
 // Costruisce la struttura della villa dal file di scena: stanze, muri con aperture, infissi,
 // solai, balconi, parapetti, attico e scala. Ogni superficie ha una "entità" per poterla selezionare.
-import { Builder, WALK, NOPICK } from './builder.js?v=8';
-import { getMat } from './mats.js?v=8';
+import { Builder, WALK, NOPICK } from './builder.js?v=9';
+import { getMat } from './mats.js?v=9';
 
 export function buildStructure(S, U) {
   const B = new Builder();
