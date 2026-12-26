@@ -1,12 +1,12 @@
 // Villa 3D — tour virtuale modificabile (three.js + WebXR, pensato per Meta Quest 3).
 import * as THREE from 'three';
-import { WALK, NOPICK } from './builder.js?v=9';
-import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=9';
-import { Volume, AO_OFF } from './gi.js?v=9';
-import { buildStructure } from './house.js?v=9';
-import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=9';
+import { WALK, NOPICK } from './builder.js?v=10';
+import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=10';
+import { Volume, AO_OFF } from './gi.js?v=10';
+import { buildStructure } from './house.js?v=10';
+import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=10';
 
-const APPV = '9';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
+const APPV = '10';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
 const LS = 'villa3d.user.v1', DEG = Math.PI / 180, UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
@@ -68,6 +68,12 @@ try { const q = JSON.parse(localStorage.getItem(QK)); if (q && (q.mode === 'auto
 if (QL[Q.get('q')]) QS = { mode: Q.get('q'), auto: 'max' };
 const qKey = () => QS.mode === 'auto' ? QS.auto : QS.mode, qual = () => QL[qKey()];
 function saveQ() { try { localStorage.setItem(QK, JSON.stringify(QS)); } catch (e) { } }
+// Nel visore: correzione in metri dell'altezza degli occhi (se il livello del pavimento del visore e' sbagliato ci si
+// ritrova piu' alti o piu' bassi del vero e le stanze sembrano di un'altra misura) e passo della camminata con la levetta.
+const PK = 'villa3d.vr', WALK_SP = { passo: 1.4, veloce: 2.3 };
+let PS = { h: 0, sp: 'passo' };
+try { const q = JSON.parse(localStorage.getItem(PK)); if (q && Math.abs(q.h) <= 0.6 && WALK_SP[q.sp]) PS = { h: +q.h || 0, sp: q.sp }; } catch (e) { }
+function savePS() { try { localStorage.setItem(PK, JSON.stringify(PS)); } catch (e) { } }
 
 // ---- sole e cielo
 const SUN_DIR = new THREE.Vector3(-30, 45, 38).normalize();
@@ -332,6 +338,12 @@ function tryMove(dx, dz) {
   }
   rig.position.x += nx - h.x; rig.position.z += nz - h.z;
 }
+function roomAt() {
+  const h = headPos(_v1), lv = feet < 2 ? 'pt' : 'p1';
+  for (const r of S.rooms) if (r.lv === lv) for (const q of r.rects) if (h.x >= q[0] && h.x <= q[2] && h.z >= q[1] && h.z <= q[3])
+    return { name: r.name, parts: r.rects.length, w: q[2] - q[0], d: q[3] - q[1], area: r.rects.reduce((a, t) => a + (t[2] - t[0]) * (t[3] - t[1]), 0) };
+  return null;
+}
 function floorAt(x, z, fromY) {
   downRay.set(_v3.set(x, fromY, z), DOWN);
   const hits = downRay.intersectObjects(walkMeshes, false);
@@ -340,7 +352,7 @@ function floorAt(x, z, fromY) {
 function updateFeet(dt) {
   const h = headPos(_v1), y = floorAt(h.x, h.z, feet + 0.8);
   if (y != null) { feet += (y - feet) * Math.min(1, dt * 12); if (Math.abs(y - feet) < 0.003) feet = y; }
-  rig.position.y = feet;
+  rig.position.y = feet + (renderer.xr.isPresenting ? PS.h : 0);
 }
 
 // ------------------------------------------------------------------ selezione e modifiche
@@ -539,7 +551,8 @@ const SCREENS = {
     ['Annulla ultima modifica', doUndo], ['Ripristina progetto', () => ui.nav('reset')]];
     b.forEach((q, i) => btn(20 + (i % 2) * 345, y + Math.floor(i / 2) * 108, 335, 98, q[0], q[1]));
     y += 3 * 108;
-    btn(20, y, 680, 84, 'Qualità grafica: ' + (QS.mode === 'auto' ? 'automatica (' + QL[QS.auto].n.toLowerCase() + ')' : QL[QS.mode].n.toLowerCase()), () => ui.nav('qual'), { size: 28 });
+    btn(20, y, 335, 84, 'Qualità grafica: ' + (QS.mode === 'auto' ? 'automatica' : QL[QS.mode].n.toLowerCase()), () => ui.nav('qual'), { size: 26 });
+    btn(365, y, 335, 84, 'Scala e misure', () => ui.nav('scala'), { size: 26 });
     y += 84 + 24;
     txt('Comandi nel visore', 28, y, 26, C.tx, 'left', 700); y += 40;
     for (const l of ['Levetta sinistra: cammini', 'Levetta destra: ruoti a scatti', 'Grilletto: teletrasporto, oppure selezione con il menu aperto', 'A / X: apre e chiude questo menu', 'B / Y: cambia piano'])
@@ -640,6 +653,25 @@ const SCREENS = {
     let y = para('Più alta è la qualità, più l\'immagine nel visore è nitida. Se il movimento va a scatti scegli un livello più basso. La risoluzione cambia al prossimo ingresso in VR.', 28, 132, 664, 24, C.tx) + 22;
     const opts = [['auto', 'Automatica (consigliata)', 'Parte dal massimo e scende da sola se serve · ora: ' + QL[QS.auto].n.toLowerCase()], ...Object.keys(QL).map(k => [k, QL[k].n, QL[k].d])];
     for (const [k, n, d] of opts) { btn(20, y, 680, 104, n, () => setQuality(k), { on: QS.mode === k, sub: d }); y += 116; }
+  },
+  scala() {
+    header('Scala e misure', 'Il tour è in scala reale: 1 metro qui è 1 metro vero');
+    const xr = renderer.xr.isPresenting, it = n => n.toFixed(2).replace('.', ','), r = roomAt();
+    let y = 132;
+    txt('DOVE SEI', 28, y, 20, C.dim, 'left', 700); y += 40;
+    txt(r ? r.name : 'All\'aperto', 28, y, 34, C.tx, 'left', 700, 664); y += 44;
+    if (r) { txt(r.parts === 1 ? it(r.w) + ' × ' + it(r.d) + ' m  ·  ' + r.area.toFixed(1).replace('.', ',') + ' m²' : r.area.toFixed(1).replace('.', ',') + ' m² in tutto  ·  in questo tratto ' + it(r.w) + ' × ' + it(r.d) + ' m', 28, y, 26, C.tx, 'left', 500, 664); y += 34; }
+    y = para('Misure interne, da muro a muro. Per controllare a occhio: le piastrelle del piano terra sono da 1 m e i vani delle porte sono alti 2,10 m.', 28, y + 16, 664, 22) + 26;
+    txt('ALTEZZA DEI TUOI OCCHI DAL PAVIMENTO', 28, y, 20, C.dim, 'left', 700); y += 42;
+    txt(xr ? it(headPos(_v1).y - feet) + ' m' : '1,65 m (fissa a schermo)', 28, y, 34, C.tx, 'left', 700, 664); y += 38;
+    y = para('Nel visore deve essere la tua statura meno 10–12 cm, quando sei in piedi. Se qui leggi di più, ti ritrovi più alto del vero e stanze e mobili sembrano più piccoli: correggi con i pulsanti.', 28, y + 12, 664, 22) + 14;
+    btn(20, y, 220, 84, 'Più basso 5 cm', () => { PS.h = Math.max(-0.6, r2(PS.h - 0.05)); savePS(); }, { size: 24 });
+    btn(250, y, 220, 84, 'Più alto 5 cm', () => { PS.h = Math.min(0.6, r2(PS.h + 0.05)); savePS(); }, { size: 24 });
+    btn(480, y, 220, 84, 'Azzera', () => { PS.h = 0; savePS(); }, { size: 24 }); y += 84 + 30;
+    txt('Correzione: ' + (PS.h ? (PS.h > 0 ? '+' : '−') + Math.round(Math.abs(PS.h) * 100) + ' cm' : 'nessuna') + (xr ? '' : '  ·  vale solo nel visore'), 28, y, 22, C.dim); y += 50;
+    txt('CAMMINATA CON LA LEVETTA', 28, y, 20, C.dim, 'left', 700); y += 30;
+    btn(20, y, 335, 96, 'Passo normale', () => { PS.sp = 'passo'; savePS(); }, { on: PS.sp === 'passo', sub: '1,4 metri al secondo' });
+    btn(365, y, 335, 96, 'Veloce', () => { PS.sp = 'veloce'; savePS(); }, { on: PS.sp === 'veloce', sub: '2,3 metri al secondo' });
   },
   reset() {
     header('Ripristina progetto');
@@ -747,7 +779,7 @@ function xrInput(dt) {
   if (!hasLeft) { const r = ctrl.find(c => c.userData.src && c.userData.ry != null); if (r) my = r.userData.ry; }
   if (Math.hypot(mx, my) > 0.15) {
     camera.getWorldDirection(_v2); _v2.y = 0; _v2.normalize();
-    const sp = 2.3 * dt;
+    const sp = WALK_SP[PS.sp] * dt;
     tryMove((_v2.x * -my - _v2.z * mx) * sp, (_v2.z * -my + _v2.x * mx) * sp);
   }
   // puntatore: pannello, anteprima spostamento, segnaposto del teletrasporto
@@ -875,7 +907,7 @@ function watchdog(t, raw) {
   QS.auto = QS.auto === 'max' ? 'alta' : 'media'; saveQ(); applyQuality(); ui.draw();
   toast('Qualità grafica ridotta a «' + QL[QS.auto].n.toLowerCase() + '» per tenere fluido il movimento', 7000);
 }
-let last = 0;
+let last = 0, scalaT = 0;
 renderer.setAnimationLoop(t => {
   const raw = (t - last) / 1000 || 0.016, dt = Math.min(0.05, raw); last = t;
   if (!S) return;
@@ -885,6 +917,7 @@ renderer.setAnimationLoop(t => {
   } else deskInput(dt);
   if (!Q.has('fly')) updateFeet(dt);
   autoExposure(dt);
+  if (menuOpen && t - scalaT > 500 && ui.stack[ui.stack.length - 1].name === 'scala') { scalaT = t; ui.draw(); }
   if (move) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
 });
@@ -901,6 +934,7 @@ renderer.setAnimationLoop(t => {
   if (Q.has('cut')) renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), +Q.get('cut'))];
   if (Q.has('shot')) { $('start').style.display = 'none'; document.body.classList.add('shot'); }
   if (Q.has('menu')) toggleMenu(true);
+  if (SCREENS[Q.get('screen')]) ui.nav(Q.get('screen'));
   ui.draw();
   document.body.classList.add('ready');
   setInterval(() => loadScene(false), 15000);

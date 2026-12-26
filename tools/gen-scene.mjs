@@ -4,7 +4,7 @@
 // Uso: node tools/gen-scene.mjs
 import fs from 'fs';
 
-const APP = '9';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
+const APP = '10';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
 const REV = process.argv[2] || new Date().toISOString().slice(0, 16).replace('T', ' ');
 // Lotto 710 mq: lati ricavati dalla mappa catastale (rettangolo equivalente 31,4 x 22,6 m, lato lungo sulla strada).
 // La casa resta ferma nelle coordinate mondo (HX, HZ): a spostarsi e' l'origine del lotto (x0, z0),
