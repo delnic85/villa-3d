@@ -1,7 +1,7 @@
 // Costruisce la struttura della villa dal file di scena: stanze, muri con aperture, infissi,
 // solai, balconi, parapetti, attico e scala. Ogni superficie ha una "entità" per poterla selezionare.
-import { Builder, WALK, NOPICK } from './builder.js?v=11';
-import { getMat } from './mats.js?v=11';
+import { Builder, WALK, NOPICK } from './builder.js?v=12';
+import { getMat } from './mats.js?v=12';
 
 export function buildStructure(S, U) {
   const B = new Builder();
@@ -89,8 +89,10 @@ export function buildStructure(S, U) {
         piece(a, b, w.y, wtop, pa, pb);
       } else {
         const ys = L + (o.s || 0), ye = L + o.e;
-        piece(a, b, w.y, o.s ? ys : ys - 0.004, false, false);
-        piece(a, b, ye, wtop, false, false);
+        // se il foro arriva in fondo al muro (finestra ad angolo) sotto e sopra servono anche le teste
+        const ea = i === 0, eb = i === us.length - 2;
+        piece(a, b, w.y, o.s ? ys : ys - 0.004, ea, eb);
+        piece(a, b, ye, wtop, ea, eb);
       }
     }
     // ----- aperture: soglie, infissi, vetri, ante -----
@@ -144,6 +146,23 @@ export function buildStructure(S, U) {
         B.rbx(cx + dx * (wdt / 2 - 0.09), ys + 1.0, cz + dz * (wdt / 2 - 0.09), 0.14, 0.03, 0.09, Math.atan2(-dz, dx), k === 'int' ? 'acciaio' : frM);
       }
     }
+  }
+
+  // ---------- finestre ad angolo: telaio sui due lati e vetro contro vetro nello spigolo ----------
+  // c: spigolo dei vetri [x,z]; x0, z0: spallette dei due fori; y: [davanzale, architrave]
+  for (const c of S.cwins || []) {
+    const [cx, cz] = c.c, [y0, y1] = c.y, f = 0.055, h = 0.035, sx = Math.sign(c.x0 - cx), sz = Math.sign(c.z0 - cz);
+    const bb = (xa, xb, ya, yb, za, zb) => B.box(Math.min(xa, xb), ya, Math.min(za, zb), Math.max(xa, xb), yb, Math.max(za, zb), frM);
+    E('fr', { k: 'surf', name: 'Infissi (tutti)', def: 'metallo_nero', grp: 'met', cur: frM });
+    for (const [ya, yb] of [[y0, y0 + f], [y1 - f, y1]]) {
+      bb(cx - sx * h, c.x0, ya, yb, cz - h, cz + h);
+      bb(cx - h, cx + h, ya, yb, cz + sz * h, c.z0);
+    }
+    bb(c.x0 - sx * f, c.x0, y0 + f, y1 - f, cz - h, cz + h); bb(cx - h, cx + h, y0 + f, y1 - f, c.z0 - sz * f, c.z0);
+    B.ent = 0; B.flags = NOPICK;
+    B.quad([c.x0, y0, cz], [cx, y0, cz], [cx, y1, cz], [c.x0, y1, cz], 'vetro');
+    B.quad([cx, y0, cz], [cx, y0, c.z0], [cx, y1, c.z0], [cx, y1, cz], 'vetro');
+    B.flags = 0;
   }
 
   // ---------- box generici (solai, balconi, pensilina...) ----------

@@ -4,7 +4,7 @@
 // Uso: node tools/gen-scene.mjs
 import fs from 'fs';
 
-const APP = '11';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
+const APP = '12';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
 const REV = process.argv[2] || new Date().toISOString().slice(0, 16).replace('T', ' ');
 // Lotto 710 mq: lati ricavati dalla mappa catastale (rettangolo equivalente 31,4 x 22,6 m, lato lungo sulla strada).
 // La casa resta ferma nelle coordinate mondo (HX, HZ): a spostarsi e' l'origine del lotto (x0, z0),
@@ -63,6 +63,9 @@ const gls = (a, b, e = 2.4, o = {}) => ({ t: 'glass', a, b, s: 0, e, ...o });
 // porte interne: solo il vano, senza telaio ne' anta (richiesta dell'utente: nel tour danno fastidio).
 // Restano il portoncino d'ingresso (k: 'ing') e le porte di servizio verso l'esterno (k: 'serv').
 const door = (a, b, o = {}) => o.k ? ({ t: 'door', a, b, s: 0, e: 2.1, ...o }) : ({ t: 'open', a, b, s: 0, e: o.e || 2.1 });
+// finestra ad angolo dello studio: misure ricavate dal rendering (1,40 m per lato all'esterno, architrave come la vetrata)
+const CWS = 1.85, CWE = 2.4, cor = (a, b) => ({ t: 'open', a, b, s: CWS, e: CWE });
+const cwins = [{ id: 'cw_studio', c: [X(14.44), Z(11.285)], x0: X(13.29), z0: Z(10.13), y: [r3(Y0 + CWS), r3(Y0 + CWE)] }];
 const open = (a, b, e = 2.1) => ({ t: 'open', a, b, s: 0, e });
 
 W('e_rear_k', 'pt', 1.0, 0, 6.55, 0.49, { ext: 1, op: [win(2.95, 4.45, 1.05, 2.4)] });
@@ -71,8 +74,9 @@ W('e_step', 'pt', 9.39, 0.49, 9.89, 1.34, { ext: 1, ax: 'z' });
 W('e_rear_t', 'pt', 9.89, 0.84, 14.69, 1.34, { ext: 1, op: [door(11.58, 12.48, { e: 2.2, k: 'serv', sw: 'b', hinge: 'a' })] });
 W('e_right', 'pt', 14.19, 1.34, 14.69, 11.04, { ext: 1, cuts: [3.19, 5.29, 7.39],
   op: [win(1.98, 2.48, 1.5, 2.1), win(4.28, 4.78, 1.0, 2.3), door(5.64, 6.54, { e: 2.2, k: 'serv', sw: 'a', hinge: 'a' }),
-       win(8.69, 9.19, 0.2, 2.4), win(9.59, 10.08, 0.2, 2.4)] });
-W('e_front_s', 'pt', 9.69, 11.04, 14.69, 11.53, { ext: 1, op: [gls(10.99, 12.79, 2.4, { mv: 1 })] });
+       // studio: tolte le due finestre verticali della pianta, al loro posto la finestra ad angolo del rendering (26/12)
+       cor(10.13, 11.04)] });
+W('e_front_s', 'pt', 9.69, 11.04, 14.69, 11.53, { ext: 1, op: [gls(10.99, 12.79, 2.4, { mv: 1 }), cor(13.29, 14.69)] });
 W('e_blk', 'pt', 9.69, 10.54, 10.19, 11.04, { ext: 1, ax: 'z' });
 W('e_front_l', 'pt', 0, 10.03, 10.19, 10.54, { ext: 1, cuts: [4.15],
   op: [gls(1.25, 3.8, 2.7, { mv: 1 }), gls(4.4, 6.4, 2.7, { mv: 1 }), gls(6.8, 7.29, 2.4, { mv: 0 }),
@@ -255,10 +259,10 @@ O('pianta', 6.58, 8.54); O('pianta', 9.3, 8.54);
 // --- studio, disimpegno, bagno, lavanderia, tecnico ---
 // Parete libreria con scrivania integrata su tutta la parete da 4,00 m verso il disimpegno (a sinistra entrando dalla
 // porta): richiesta dell'utente del 26/12, dalla sua foto. La scrivania libera (scrivania_1) e' stata tolta; la sedia
-// resta (sedia_ufficio_1), davanti al piano integrato; il divano resta sulla parete di destra.
+// resta (sedia_ufficio_1), davanti al piano integrato; il divano a due posti e' sostituito dal piccolo angolare.
 O('libreria_scrivania', 12.19, 7.635, 0, { w: 3.98 });
 O('sedia_ufficio', 12.52, 8.37, 180);
-O('divano2', 13.72, 9.37, -90, { m: 'tessuto_verde' });
+O('divano_ang_pic', 13.48, 10.08, -90, { m: 'tessuto_verde' });   // nell'angolo, sotto la finestra ad angolo
 O('armadio', 12.19, 7.04, 180, { w: 3.98, m: 'laccato_tortora' });
 O('armadio', 10.99, 5.04, 0, { w: 1.58, m: 'laccato_tortora' });
 O('lavabo', 13.42, 3.48, 0, { m: 'legno_noce' });
@@ -349,7 +353,7 @@ const scene = {
   rev: REV, app: APP, title: 'Villa 3D', lot: LOT, house: [HX, HZ],
   levels: { pt: { y: Y0, h: H, n: 'Piano terra' }, p1: { y: Y1, h: H, n: 'Piano primo' } },
   floorViews: { pt: 2, p1: 6 },
-  rooms, walls, boxes, cyls, rails, attic, stairs, objects, views
+  rooms, walls, cwins, boxes, cyls, rails, attic, stairs, objects, views
 };
 fs.writeFileSync(new URL('../scene.json', import.meta.url), JSON.stringify(scene));
 console.log('scene.json', REV, 'walls', walls.length, 'rooms', rooms.length, 'boxes', boxes.length, 'objects', objects.length);

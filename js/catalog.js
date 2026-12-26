@@ -1,7 +1,7 @@
 // Catalogo degli oggetti (arredi interni, esterni, verde, recinzioni, pavimentazioni).
 // Convenzione: origine a terra, fronte dell'oggetto verso +z, schiena verso -z.
-import { Builder, WALK } from './builder.js?v=11';
-import { getMat } from './mats.js?v=11';
+import { Builder, WALK } from './builder.js?v=12';
+import { getMat } from './mats.js?v=12';
 
 export const CATS = {
   sogg: 'Soggiorno', cuc: 'Cucina e pranzo', notte: 'Camere e studio', bagno: 'Bagno e servizi',
@@ -49,6 +49,19 @@ def('divano2', 'Divano 2 posti', 'sogg', { ...TS, m2: 'metallo_nero', w: [1.6, 1
 def('divano3', 'Divano 3 posti', 'sogg', { ...TS, m2: 'metallo_nero', w: [2.3, 1.8, 3.4, 0.1] }, (B, o, m, m2, w) => divano(B, w, m, m2));
 def('divano_ang', 'Divano angolare', 'sogg', { ...TS, m2: 'metallo_nero', w: [2.8, 2.2, 3.6, 0.1] }, (B, o, m, m2, w) => {
   divano(B, w, m, m2, 0.95); B.bx(-w / 2 + 0.5, 0.1, 1.2, 1.0, 0.3, 1.5, m); B.bx(-w / 2 + 0.5, 0.4, 1.2, 0.94, 0.11, 1.44, m);
+});
+// piccolo angolare con schienale su due lati: lato lungo w con schiena verso -z, ritorno d sul lato +x (va in un angolo)
+def('divano_ang_pic', 'Divano angolare piccolo', 'sogg', { ...TS, m2: 'metallo_nero', w: [1.9, 1.7, 2.8, 0.1], d: [1.4, 1.4, 2.4, 0.1] }, (B, o, m, m2, w, d) => {
+  const D = 0.8, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2, bk = 0.18, ar = 0.14;
+  const b = (xa, xb, ya, yb, za, zb, mt = m) => B.box(xa, ya, za, xb, yb, zb, mt);
+  b(x0, x1, 0.1, 0.32, z0, z0 + D); b(x1 - D, x1, 0.1, 0.32, z0 + D, z1);                       // base a L
+  b(x0, x1, 0.32, 0.78, z0, z0 + bk); b(x1 - bk, x1, 0.32, 0.78, z0 + bk, z1);                  // schienali sui due lati
+  b(x0, x0 + ar, 0.32, 0.58, z0 + bk, z0 + D); b(x1 - D, x1 - bk, 0.32, 0.58, z1 - ar, z1);     // braccioli
+  const xa = x0 + ar, xb = x1 - D, n = Math.max(1, Math.round((xb - xa) / 0.65)), cw = (xb - xa) / n, g = 0.008;
+  for (let i = 0; i < n; i++) { b(xa + i * cw + g, xa + (i + 1) * cw - g, 0.32, 0.45, z0 + bk, z0 + D + 0.01); b(xa + i * cw + 0.02, xa + (i + 1) * cw - 0.02, 0.45, 0.74, z0 + bk, z0 + bk + 0.12); }
+  b(xb + g, x1 - bk, 0.32, 0.45, z0 + bk, z0 + D - g);                                          // seduta d'angolo
+  b(xb - 0.01, x1 - bk, 0.32, 0.45, z0 + D + g, z1 - ar - g); b(x1 - bk - 0.12, x1 - bk, 0.45, 0.74, z0 + bk + 0.14, z1 - ar - 0.02);
+  for (const [px, pz] of [[x0 + 0.08, z0 + 0.08], [x0 + 0.08, z0 + D - 0.08], [x1 - 0.08, z0 + 0.08], [x1 - 0.08, z1 - 0.08], [x1 - D + 0.08, z1 - 0.08]]) B.bx(px, 0, pz, 0.05, 0.1, 0.05, m2);
 });
 def('poltrona', 'Poltrona', 'sogg', { ...TS, m2: 'metallo_nero' }, (B, o, m, m2) => divano(B, 0.95, m, m2));
 def('tavolino', 'Tavolino', 'sogg', { ...LG, m2: 'metallo_nero', w: [0.8, 0.5, 1.4, 0.1], d: [1.2, 0.5, 1.6, 0.1] }, (B, o, m, m2, w, d) => {
