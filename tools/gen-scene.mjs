@@ -4,7 +4,7 @@
 // Uso: node tools/gen-scene.mjs
 import fs from 'fs';
 
-const APP = '10';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
+const APP = '11';   // versione del codice dell'app richiesta da questa scena: la imposta tools/versiona.mjs
 const REV = process.argv[2] || new Date().toISOString().slice(0, 16).replace('T', ' ');
 // Lotto 710 mq: lati ricavati dalla mappa catastale (rettangolo equivalente 31,4 x 22,6 m, lato lungo sulla strada).
 // La casa resta ferma nelle coordinate mondo (HX, HZ): a spostarsi e' l'origine del lotto (x0, z0),
@@ -253,8 +253,11 @@ O('tavolino', 2.98, 7.98, 0, { m: 'legno_noce' });
 O('mobile_tv', 0.74, 8.4, 90, { w: 3.2, m: 'legno_noce' });
 O('pianta', 6.58, 8.54); O('pianta', 9.3, 8.54);
 // --- studio, disimpegno, bagno, lavanderia, tecnico ---
-O('scrivania', 11.75, 9.24, 0, { w: 1.2 });
-O('sedia_ufficio', 11.75, 8.6, 180);
+// Parete libreria con scrivania integrata su tutta la parete da 4,00 m verso il disimpegno (a sinistra entrando dalla
+// porta): richiesta dell'utente del 26/12, dalla sua foto. La scrivania libera (scrivania_1) e' stata tolta; la sedia
+// resta (sedia_ufficio_1), davanti al piano integrato; il divano resta sulla parete di destra.
+O('libreria_scrivania', 12.19, 7.635, 0, { w: 3.98 });
+O('sedia_ufficio', 12.52, 8.37, 180);
 O('divano2', 13.72, 9.37, -90, { m: 'tessuto_verde' });
 O('armadio', 12.19, 7.04, 180, { w: 3.98, m: 'laccato_tortora' });
 O('armadio', 10.99, 5.04, 0, { w: 1.58, m: 'laccato_tortora' });

@@ -1,12 +1,12 @@
 // Villa 3D — tour virtuale modificabile (three.js + WebXR, pensato per Meta Quest 3).
 import * as THREE from 'three';
-import { WALK, NOPICK } from './builder.js?v=10';
-import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=10';
-import { Volume, AO_OFF } from './gi.js?v=10';
-import { buildStructure } from './house.js?v=10';
-import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=10';
+import { WALK, NOPICK } from './builder.js?v=11';
+import { getMat, GROUPS, groupList, matName, matGroup, drawSwatch, setNight, VOL, patchMat, setEnv, setAniso } from './mats.js?v=11';
+import { Volume, AO_OFF } from './gi.js?v=11';
+import { buildStructure } from './house.js?v=11';
+import { CAT, CATS, resolveObjects, buildObjects, buildLive } from './catalog.js?v=11';
 
-const APPV = '10';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
+const APPV = '11';   // versione del codice dell'app: la imposta tools/versiona.mjs insieme agli indirizzi dei moduli
 const LS = 'villa3d.user.v1', DEG = Math.PI / 180, UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);

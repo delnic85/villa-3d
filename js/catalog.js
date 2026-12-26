@@ -1,7 +1,7 @@
 // Catalogo degli oggetti (arredi interni, esterni, verde, recinzioni, pavimentazioni).
 // Convenzione: origine a terra, fronte dell'oggetto verso +z, schiena verso -z.
-import { Builder, WALK } from './builder.js?v=10';
-import { getMat } from './mats.js?v=10';
+import { Builder, WALK } from './builder.js?v=11';
+import { getMat } from './mats.js?v=11';
 
 export const CATS = {
   sogg: 'Soggiorno', cuc: 'Cucina e pranzo', notte: 'Camere e studio', bagno: 'Bagno e servizi',
@@ -153,6 +153,76 @@ def('toilette', 'Toilette da trucco con pouf', 'notte', { m: 'legno_noce', mg: '
   B.cyl(w / 2 - 0.16, 0.76, -0.06, 0.03, 0.1, 'tessuto_bordeaux', 8); B.cyl(w / 2 - 0.25, 0.76, 0.02, 0.025, 0.06, 'ottone', 8); B.cyl(w / 2 - 0.12, 0.76, 0.05, 0.02, 0.07, 'tessuto_blu', 8);
   // pouf
   B.cyl(0, 0, 0.55, 0.17, 0.04, 'metallo_nero', 12); B.cyl(0, 0.04, 0.55, 0.2, 0.4, m2, 14);
+});
+// Parete libreria con scrivania integrata (dalla foto mandata dall'utente il 26/12): da sinistra un vano largo, due vani
+// stretti con ante in vetro, il vano scrivania senza schiena (si vede il muro) e un altro vano largo. Basi chiuse alte
+// 80 cm, cinque vani da 30 cm sopra. Larga 4 m (regolabile), alta 2,45, profonda 38 cm; il piano della scrivania e' a
+// 76 cm da terra e sporge fino a 60 cm dal muro. Schiena verso -z.
+def('libreria_scrivania', 'Parete libreria con scrivania', 'notte', { m: 'laccato_tortora', mg: 'legni', n1: 'Struttura', m2: 'legno_rovere', m2g: 'legni', n2: 'Piano scrivania', w: [4.0, 3.0, 5.0, 0.1] }, (B, o, m, m2, w) => {
+  const D = 0.38, T = 0.03, H = 2.45, HB = 0.8, ST = 0.33, zb = -D / 2, zf = D / 2;
+  const pc = [0, 0.23, 0.34, 0.45, 0.715, 1].map((f, i) => -w / 2 + f * w + (i === 0 ? T / 2 : i === 5 ? -T / 2 : 0));   // assi dei sei fianchi
+  const L = i => pc[i] + T / 2, R = i => pc[i + 1] - T / 2, C = i => (L(i) + R(i)) / 2, W = i => R(i) - L(i);
+  const lev = k => HB + k * ST;                      // piano d'appoggio del vano k (0 = sopra la base)
+  for (const x of pc) B.bx(x, 0, 0, T, H, D, m);     // fianchi a tutta altezza
+  for (const [a, b] of [[0, 2], [4, 4]]) {           // schiena e base chiusa dei due blocchi (il vano scrivania resta aperto)
+    const x = (L(a) + R(b)) / 2, ww = R(b) - L(a);
+    B.bx(x, 0, zb + 0.006, ww, H, 0.012, m);
+    B.bx(x, 0, -0.015, ww, 0.05, D - 0.03, m); B.bx(x, 0.05, 0.003, ww, HB - 0.05, D + 0.006, m);
+  }
+  for (const x of [C(0), pc[1], pc[2], C(4)]) B.bx(x, 0.06, zf + 0.007, 0.005, HB - 0.07, 0.004, 'metallo_nero');   // fughe delle ante
+  for (const i of [0, 1, 2, 4]) for (let k = 1; k <= 5; k++) B.bx(C(i), lev(k) - T, 0, W(i), T, D, m);                 // ripiani e cappello
+  for (const k of [2, 3, 4, 5]) B.bx(C(3), lev(k) - T, 0, W(3), T, D, m);                                              // mensole sopra la scrivania
+  B.bx(C(3), 0.72, zb + 0.3, W(3), 0.04, 0.6, m2);                                                                     // piano scrivania
+  // ante in vetro con telaio in alluminio sui due vani stretti (tre vani in altezza)
+  for (const i of [1, 2]) {
+    const y0 = lev(1) - T, hh = 3 * ST, z = zf + 0.012, f = 0.024;
+    for (const sx of [-1, 1]) B.bx(C(i) + sx * (W(i) / 2 - f / 2 + 0.01), y0, z, f, hh, 0.02, 'acciaio');
+    for (const yy of [y0, y0 + hh - f]) B.bx(C(i), yy, z, W(i) - 0.02, f, 0.02, 'acciaio');
+    B.bx(C(i), y0 + f, z, W(i) - 0.03, hh - 2 * f, 0.004, 'vetro');
+  }
+  B.bx(pc[2] - 0.035, lev(2) + 0.02, zf + 0.028, 0.012, 0.16, 0.012, 'metallo_nero');                                  // maniglia
+  // ---- oggetti sui ripiani (posizioni fisse, sempre uguali)
+  let sd = 11; const rnd = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  const BK = ['tessuto_chiaro', 'laccato_bianco', 'tessuto_beige', 'tessuto_chiaro', 'laccato_bianco', 'tessuto_blu', 'tessuto_bordeaux', 'tessuto_senape', 'laccato_salvia', 'tessuto_antracite', 'tessuto_beige'];
+  const col = () => BK[Math.floor(rnd() * BK.length)];
+  const libri = (x, y, len) => { let p = x; while (p < x + len - 0.03) { const t = 0.022 + rnd() * 0.024, h = 0.19 + rnd() * 0.085, d = 0.16 + rnd() * 0.05; B.bx(p + t / 2, y, zb + 0.05 + d / 2, t - 0.002, h, d, col()); p += t; } };
+  const pila = (x, y, n) => { for (let j = 0; j < n; j++) B.bx(x + (rnd() - 0.5) * 0.03, y + j * 0.031, 0.01 + (rnd() - 0.5) * 0.02, 0.22 + rnd() * 0.06, 0.029, 0.17 + rnd() * 0.03, col()); return y + n * 0.031; };
+  const scatola = (x, y, ww, hh) => { B.bx(x, y, 0.01, ww, hh, 0.26, 'tessuto_beige'); B.bx(x, y + hh * 0.7, 0.012, ww + 0.008, 0.012, 0.268, 'tessuto_chiaro'); };
+  const vaso = (x, y, r, hh, mat) => { B.cyl(x, y, 0.01, r * 0.75, hh * 0.25, mat, 12, r); B.cyl(x, y + hh * 0.25, 0.01, r, hh * 0.5, mat, 12, r * 0.9); B.cyl(x, y + hh * 0.75, 0.01, r * 0.9, hh * 0.25, mat, 12, r * 0.5); };
+  const quadro = (x, y, ww, hh, mat) => { B.bx(x, y, zb + 0.07, ww, hh, 0.016, 'tessuto_chiaro'); B.bx(x, y + hh * 0.16, zb + 0.08, ww * 0.68, hh * 0.68, 0.004, mat); };
+  const pendente = (x, y) => {                       // pianta ricadente in vaso: ciuffo sopra e tre tralci di foglie davanti al ripiano
+    B.cyl(x, y, 0.02, 0.085, 0.13, 'tessuto_beige', 10, 0.1);
+    B.ball(x, y + 0.21, 0.03, 0.17, 0.1, 0.15, 'verde_foglia'); B.ball(x - 0.1, y + 0.16, 0.08, 0.1, 0.08, 0.09, 'verde_scuro'); B.ball(x + 0.11, y + 0.15, 0.09, 0.09, 0.07, 0.08, 'verde_foglia');
+    for (const [dx, n] of [[-0.09, 4], [0.03, 7], [0.12, 5]]) for (let j = 0; j < n; j++)
+      B.ball(x + dx + Math.sin(j * 1.9 + dx * 40) * 0.035, y + 0.06 - j * 0.085, zf + 0.02 + (j % 2) * 0.012, 0.05, 0.055, 0.022, j % 3 === 1 ? 'verde_scuro' : 'verde_foglia');
+  };
+  const faldoni = (x, y, n) => { for (let j = 0; j < n; j++) { B.bx(x + j * 0.072, y, 0.0, 0.066, 0.27, 0.25, 'tessuto_chiaro'); B.bx(x + j * 0.072, y + 0.05, 0.127, 0.03, 0.05, 0.003, 'metallo_nero'); } };
+  // vano largo di sinistra
+  B.bx(C(0), lev(0), 0.02, 0.36, 0.2, 0.19, 'metallo_nero'); B.bx(C(0), lev(0) + 0.15, 0.117, 0.36, 0.035, 0.004, 'ottone');   // cassa acustica
+  pila(L(0) + 0.2, lev(1), 2); B.ball(L(0) + 0.2, lev(1) + 0.11, 0.02, 0.07, 0.045, 0.035, 'metallo_nero'); libri(C(0) + 0.08, lev(1), 0.3);
+  libri(L(0) + 0.05, lev(2), 0.36); quadro(R(0) - 0.2, lev(2), 0.2, 0.26, 'tessuto_bordeaux');
+  B.bx(L(0) + 0.3, lev(3), 0.01, 0.42, 0.11, 0.25, 'tessuto_beige'); B.bx(L(0) + 0.3, lev(3) + 0.11, 0.01, 0.43, 0.012, 0.26, 'tessuto_senape');   // cesto
+  pendente(R(0) - 0.22, lev(4));
+  // vani stretti con le ante in vetro
+  libri(L(1) + 0.2, lev(0), 0.13); scatola(C(2), lev(0), 0.3, 0.13);
+  faldoni(C(1) - 0.04, lev(1), 3); faldoni(C(2) - 0.11, lev(1), 3);
+  B.bx(C(2), lev(2), 0.01, 0.2, 0.012, 0.13, 'ottone'); B.cyl(C(2) - 0.03, lev(2) + 0.012, 0.01, 0.045, 0.14, 'ceramica', 10, 0.03); B.cyl(C(2) - 0.03, lev(2) + 0.152, 0.01, 0.018, 0.07, 'ceramica', 8);
+  for (const dx of [-0.08, 0.06]) { B.cyl(C(1) + dx, lev(2), 0.02, 0.03, 0.11, 'ceramica', 8, 0.035); B.cyl(C(1) + dx + 0.01, lev(3), 0.0, 0.03, 0.11, 'ceramica', 8, 0.035); B.cyl(C(2) + dx, lev(3), 0.02, 0.03, 0.11, 'ceramica', 8, 0.035); }
+  B.ball(C(2) - 0.02, lev(4) + 0.14, 0.01, 0.13, 0.14, 0.13, 'tessuto_beige'); B.cyl(C(2) - 0.02, lev(4) + 0.26, 0.01, 0.06, 0.03, 'tessuto_beige', 10, 0.07);   // vaso panciuto
+  // vano scrivania
+  const xd = C(3);
+  B.bx(xd - 0.2, 0.76, zb + 0.34, 0.33, 0.012, 0.23, 'acciaio'); B.bx(xd - 0.2, 0.772, zb + 0.222, 0.33, 0.21, 0.01, 'acciaio'); B.bx(xd - 0.2, 0.782, zb + 0.229, 0.31, 0.19, 0.003, 'schermo');   // portatile
+  B.cyl(xd + 0.1, 0.76, zb + 0.24, 0.035, 0.12, 'ottone', 8); B.cyl(xd + 0.15, 0.76, zb + 0.3, 0.035, 0.07, 'ottone', 8);
+  B.cyl(xd + 0.34, 0.76, zb + 0.2, 0.075, 0.015, 'laccato_grigio', 12); B.cyl(xd + 0.34, 0.775, zb + 0.2, 0.01, 0.36, 'laccato_grigio', 6); B.cyl(xd + 0.3, 1.1, zb + 0.22, 0.095, 0.15, 'laccato_grigio', 12, 0.02);   // lampada
+  libri(L(3) + 0.03, lev(2), 0.26); B.cyl(xd - 0.12, lev(2), 0.02, 0.05, 0.1, 'ceramica', 10, 0.04); B.ball(xd - 0.12, lev(2) + 0.15, 0.02, 0.06, 0.07, 0.06, 'ceramica'); pila(xd + 0.22, lev(2), 5);
+  pendente(R(3) - 0.3, lev(3));
+  libri(L(3) + 0.12, lev(4), 0.24); scatola(R(3) - 0.3, lev(4), 0.38, 0.14);
+  // vano largo di destra
+  quadro(L(4) + 0.22, lev(0), 0.26, 0.2, 'tessuto_blu'); quadro(L(4) + 0.5, lev(0), 0.22, 0.29, 'tessuto_antracite'); pila(R(4) - 0.2, lev(0), 3);
+  vaso(L(4) + 0.3, lev(1), 0.075, 0.27, 'ceramica'); libri(R(4) - 0.36, lev(1), 0.33);
+  B.cyl(L(4) + 0.32, lev(2), 0.01, 0.045, 0.07, 'ceramica', 8, 0.03); B.ball(L(4) + 0.32, lev(2) + 0.1, 0.01, 0.05, 0.045, 0.05, 'ceramica'); pila(R(4) - 0.38, lev(2), 5);
+  pila(L(4) + 0.22, lev(3), 3); libri(C(4) - 0.1, lev(3), 0.26); quadro(R(4) - 0.17, lev(3), 0.19, 0.25, 'tessuto_antracite');
+  pila(C(4) - 0.1, lev(4), 4);
 });
 def('scaffale', 'Scaffale', 'notte', { ...LB, w: [1.6, 0.6, 3, 0.2] }, (B, o, m, m2, w) => {
   for (const s of [-1, 1]) B.bx(s * (w / 2 - 0.015), 0, 0, 0.03, 2.0, 0.4, m);
